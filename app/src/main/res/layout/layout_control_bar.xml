@@ -87,18 +87,19 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Bottom row: Pawn, Knight, Bishop, Rook, Queen, King -->
+    <!-- Bottom row: Pawn, Knight, Bishop, Rook, Queen, King, ALL -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal">
 
-        <Button android:id="@+id/btnPawn"   android:layout_width="42dp" android:layout_height="36dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♙" android:textColor="#FFFFFF" android:textSize="16sp" />
-        <Button android:id="@+id/btnKnight" android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#2E7D32" android:padding="0dp" android:text="♘" android:textColor="#FFFFFF" android:textSize="16sp" />
-        <Button android:id="@+id/btnBishop" android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♗" android:textColor="#FFFFFF" android:textSize="16sp" />
-        <Button android:id="@+id/btnRook"   android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♖" android:textColor="#FFFFFF" android:textSize="16sp" />
-        <Button android:id="@+id/btnQueen"  android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♕" android:textColor="#FFFFFF" android:textSize="16sp" />
-        <Button android:id="@+id/btnKing"   android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♔" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnPawn"   android:layout_width="38dp" android:layout_height="36dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♙" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnKnight" android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#2E7D32" android:padding="0dp" android:text="♘" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnBishop" android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♗" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnRook"   android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♖" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnQueen"  android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♕" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnKing"   android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♔" android:textColor="#FFFFFF" android:textSize="16sp" />
+        <Button android:id="@+id/btnAll"    android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:padding="0dp" android:text="ALL" android:textColor="#FFFFFF" android:textSize="10sp" />
     </LinearLayout>
 </LinearLayout>

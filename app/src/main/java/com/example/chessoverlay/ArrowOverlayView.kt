@@ -18,7 +18,6 @@ class ArrowOverlayView(context: Context) : View(context) {
     var isAdjustMode: Boolean = false
         set(value) { field = value; invalidate() }
 
-    // Lighter arrow for empty squares
     private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(135, 80, 210, 120)
         style = Paint.Style.STROKE
@@ -30,15 +29,14 @@ class ArrowOverlayView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
-    // Darker arrow when target square has an enemy piece (capture)
     private val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(240, 190, 20, 20)
+        color = Color.argb(195, 190, 20, 20)
         style = Paint.Style.STROKE
         strokeWidth = 16f
         strokeCap = Paint.Cap.ROUND
     }
     private val darkHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(240, 190, 20, 20)
+        color = Color.argb(195, 190, 20, 20)
         style = Paint.Style.FILL
     }
 

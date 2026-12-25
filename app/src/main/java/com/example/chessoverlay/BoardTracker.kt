@@ -8,8 +8,9 @@ import kotlin.math.abs
 class BoardTracker {
 
     private class SquareSample(
-        val lum: FloatArray,   // 16x16 grayscale pixels of inner 60% of the square
-        val edgeEnergy: Float  // Higher = piece present, lower = empty square
+        val rawLum: FloatArray,
+        val normLum: FloatArray,
+        val edgeEnergy: Float
     )
 
     private var baseline: Array<Array<SquareSample?>>? = null
@@ -23,10 +24,6 @@ class BoardTracker {
         prevFrame = null
     }
 
-    /**
-     * Analyzes the full screen bitmap inside [boardRect].
-     * Returns true if a move was detected and [board] was updated.
-     */
     fun processFrame(
         screenBitmap: Bitmap,
         boardRect: Rect,
@@ -36,7 +33,6 @@ class BoardTracker {
         val now = System.currentTimeMillis()
         if (now < cooldownUntil) return false
 
-        // Clamp rect inside bitmap bounds
         val left = boardRect.left.coerceIn(0, screenBitmap.width - 8)
         val top = boardRect.top.coerceIn(0, screenBitmap.height - 8)
         val right = boardRect.right.coerceIn(left + 8, screenBitmap.width)
@@ -55,19 +51,18 @@ class BoardTracker {
         }
 
         val prev = prevFrame
-        if (prev == null || maxDiff(current, prev) > 10f) {
-            // Board is still animating / finger is dragging a piece -> wait until stable
+        if (prev == null || maxRawDiff(current, prev) > 10f) {
             prevFrame = current
             return false
         }
 
         val base = baseline ?: return false
-        val changed = mutableListOf<Pair<Int, Int>>() // screen (sr, sc)
+        val changed = mutableListOf<Pair<Int, Int>>()
 
         for (sr in 0..7) {
             for (sc in 0..7) {
-                val d = diffSquare(current[sr][sc]!!, base[sr][sc]!!)
-                if (d > 15f) {
+                val d = diffNorm(current[sr][sc]!!, base[sr][sc]!!)
+                if (d > 11f) {
                     changed.add(sr to sc)
                 }
             }
@@ -79,55 +74,26 @@ class BoardTracker {
 
         when (changed.size) {
             2 -> {
-                val (sr1, sc1) = changed[0]
-                val (sr2, sc2) = changed[1]
-                val (r1, c1) = toBoardCoords(sr1, sc1, isFlipped)
-                val (r2, c2) = toBoardCoords(sr2, sc2, isFlipped)
-
-                val p1 = board[r1][c1]
-                val p2 = board[r2][c2]
-
-                if (p1 != null && p2 == null) {
-                    applyMove(board, r1, c1, r2, c2)
-                    moved = true
-                } else if (p2 != null && p1 == null) {
-                    applyMove(board, r2, c2, r1, c1)
-                    moved = true
-                } else if (p1 != null && p2 != null) {
-                    // Capture! Check legal move direction first, then edge energy
-                    val p1CanHitP2 = canPieceReach(board, p1, r2, c2)
-                    val p2CanHitP1 = canPieceReach(board, p2, r1, c1)
-                    if (p1CanHitP2 && !p2CanHitP1) {
-                        applyMove(board, r1, c1, r2, c2)
-                    } else if (p2CanHitP1 && !p1CanHitP2) {
-                        applyMove(board, r2, c2, r1, c1)
-                    } else {
-                        // Both can hit each other (e.g. QxQ): whichever square is now emptier is 'from'
-                        val e1 = current[sr1][sc1]!!.edgeEnergy
-                        val e2 = current[sr2][sc2]!!.edgeEnergy
-                        if (e1 < e2) applyMove(board, r1, c1, r2, c2) else applyMove(board, r2, c2, r1, c1)
-                    }
-                    moved = true
-                }
+                moved = tryTwoSquareMove(changed[0], changed[1], current, board, isFlipped)
             }
             4 -> {
-                // Check for Castling (King + Rook moved on row 0 or 7)
                 val coords = changed.map { (sr, sc) -> toBoardCoords(sr, sc, isFlipped) }
                 for (row in intArrayOf(0, 7)) {
                     val onRow = coords.filter { it.first == row }.map { it.second }.toSet()
-                    if (onRow == setOf(4, 5, 6, 7)) { // Kingside O-O
+                    if (onRow == setOf(4, 5, 6, 7)) {
                         applyMove(board, row, 4, row, 6)
                         applyMove(board, row, 7, row, 5)
                         moved = true
-                    } else if (onRow == setOf(0, 2, 3, 4)) { // Queenside O-O-O
+                        break
+                    } else if (onRow == setOf(0, 2, 3, 4)) {
                         applyMove(board, row, 4, row, 2)
                         applyMove(board, row, 0, row, 3)
                         moved = true
+                        break
                     }
                 }
             }
             3 -> {
-                // Possible En Passant: 2 occupied pawns + 1 empty square
                 val coords = changed.map { (sr, sc) -> Triple(sr, sc, toBoardCoords(sr, sc, isFlipped)) }
                 val emptyDest = coords.firstOrNull { board[it.third.first][it.third.second] == null }
                 val others = coords.filter { it != emptyDest }
@@ -152,21 +118,64 @@ class BoardTracker {
             }
         }
 
+        if (!moved && changed.size in 3..5) {
+            val top2 = changed.sortedByDescending { (sr, sc) ->
+                diffNorm(current[sr][sc]!!, base[sr][sc]!!)
+            }.take(2)
+            moved = tryTwoSquareMove(top2[0], top2[1], current, board, isFlipped)
+        }
+
         if (moved) {
-            // Re-capture baseline AFTER new arrows have drawn
             triggerRebaseline(delayMs = 450L)
         } else {
-            // Unknown transient glitch (e.g. highlight/notification); update prevFrame
             prevFrame = current
         }
 
         return moved
     }
 
+    private fun tryTwoSquareMove(
+        sq1: Pair<Int, Int>,
+        sq2: Pair<Int, Int>,
+        current: Array<Array<SquareSample?>>,
+        board: Array<Array<Piece?>>,
+        isFlipped: Boolean
+    ): Boolean {
+        val (sr1, sc1) = sq1
+        val (sr2, sc2) = sq2
+        val (r1, c1) = toBoardCoords(sr1, sc1, isFlipped)
+        val (r2, c2) = toBoardCoords(sr2, sc2, isFlipped)
+
+        val p1 = board[r1][c1]
+        val p2 = board[r2][c2]
+
+        return if (p1 != null && p2 == null) {
+            applyMove(board, r1, c1, r2, c2)
+            true
+        } else if (p2 != null && p1 == null) {
+            applyMove(board, r2, c2, r1, c1)
+            true
+        } else if (p1 != null && p2 != null) {
+            val p1CanHitP2 = canPieceReach(board, p1, r2, c2)
+            val p2CanHitP1 = canPieceReach(board, p2, r1, c1)
+            if (p1CanHitP2 && !p2CanHitP1) {
+                applyMove(board, r1, c1, r2, c2)
+            } else if (p2CanHitP1 && !p1CanHitP2) {
+                applyMove(board, r2, c2, r1, c1)
+            } else {
+                val e1 = current[sr1][sc1]!!.edgeEnergy
+                val e2 = current[sr2][sc2]!!.edgeEnergy
+                if (e1 < e2) applyMove(board, r1, c1, r2, c2) else applyMove(board, r2, c2, r1, c1)
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     private fun applyMove(board: Array<Array<Piece?>>, fr: Int, fc: Int, tr: Int, tc: Int) {
         val moving = board[fr][fc] ?: return
         board[fr][fc] = null
-        // Auto-promote pawn to Queen on last rank
         board[tr][tc] = if (moving.type == PieceType.PAWN && (tr == 0 || tr == 7)) {
             Piece(moving.color, PieceType.QUEEN)
         } else {
@@ -188,6 +197,7 @@ class BoardTracker {
         val sqW = bw / 8f
         val sqH = bh / 8f
         val n = 16
+        val count = n * n
 
         for (sr in 0..7) {
             for (sc in 0..7) {
@@ -196,7 +206,8 @@ class BoardTracker {
                 val stepX = (sqW * 0.6f) / n
                 val stepY = (sqH * 0.6f) / n
 
-                val lum = FloatArray(n * n)
+                val raw = FloatArray(count)
+                var sum = 0f
                 var edgeSum = 0f
 
                 for (py in 0 until n) {
@@ -206,30 +217,36 @@ class BoardTracker {
                         val pixel = bmp.getPixel(sx, sy)
                         val l = 0.299f * Color.red(pixel) + 0.587f * Color.green(pixel) + 0.114f * Color.blue(pixel)
                         val idx = py * n + px
-                        lum[idx] = l
-                        if (px > 0) edgeSum += abs(l - lum[idx - 1])
-                        if (py > 0) edgeSum += abs(l - lum[idx - n])
+                        raw[idx] = l
+                        sum += l
+                        if (px > 0) edgeSum += abs(l - raw[idx - 1])
+                        if (py > 0) edgeSum += abs(l - raw[idx - n])
                     }
                 }
-                grid[sr][sc] = SquareSample(lum, edgeSum / (n * n))
+
+                val mean = sum / count
+                val norm = FloatArray(count) { i -> raw[i] - mean }
+                grid[sr][sc] = SquareSample(raw, norm, edgeSum / count)
             }
         }
         return grid
     }
 
-    private fun diffSquare(a: SquareSample, b: SquareSample): Float {
+    private fun diffNorm(a: SquareSample, b: SquareSample): Float {
         var sum = 0f
-        for (i in a.lum.indices) {
-            sum += abs(a.lum[i] - b.lum[i])
-        }
-        return sum / a.lum.size
+        for (i in a.normLum.indices) sum += abs(a.normLum[i] - b.normLum[i])
+        return sum / a.normLum.size
     }
 
-    private fun maxDiff(a: Array<Array<SquareSample?>>, b: Array<Array<SquareSample?>>): Float {
+    private fun maxRawDiff(a: Array<Array<SquareSample?>>, b: Array<Array<SquareSample?>>): Float {
         var m = 0f
         for (r in 0..7) {
             for (c in 0..7) {
-                val d = diffSquare(a[r][c]!!, b[r][c]!!)
+                var sum = 0f
+                val ra = a[r][c]!!.rawLum
+                val rb = b[r][c]!!.rawLum
+                for (i in ra.indices) sum += abs(ra[i] - rb[i])
+                val d = sum / ra.size
                 if (d > m) m = d
             }
         }

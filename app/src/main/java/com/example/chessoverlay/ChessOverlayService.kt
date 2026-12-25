@@ -28,13 +28,12 @@ class ChessOverlayService : Service() {
     private lateinit var boardParams: WindowManager.LayoutParams
 
     private var selectedColor = PieceColor.WHITE
-    private var selectedType = PieceType.KNIGHT
+    private var selectedType: PieceType? = PieceType.KNIGHT
     private var isAdjusting = false
 
     private var board = createStartingBoard()
     private val boardTracker = BoardTracker()
 
-    // MediaProjection screen capture
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -57,18 +56,22 @@ class ChessOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        // 1. Click-Through Arrow Overlay
         val screenWidth = resources.displayMetrics.widthPixels
         arrowView = ArrowOverlayView(this)
         boardParams = WindowManager.LayoutParams(
             screenWidth - 40, screenWidth - 40, overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 20; y = 400
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         windowManager.addView(arrowView, boardParams)
 
@@ -101,7 +104,6 @@ class ChessOverlayService : Service() {
             }
         }
 
-        // 2. Floating Control Bar
         val themedContext = ContextThemeWrapper(
             this,
             com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar
@@ -213,7 +215,6 @@ class ChessOverlayService : Service() {
                 mainHandler.post { refreshArrows() }
             }
         } catch (_: Exception) {
-            // Skip bad frame safely
         } finally {
             fullBitmap?.recycle()
             image.close()
@@ -297,6 +298,7 @@ class ChessOverlayService : Service() {
 
         barView.findViewById<Button>(R.id.btnClose).setOnClickListener { stopSelf() }
 
+        val btnAll = barView.findViewById<Button>(R.id.btnAll)
         val pieceButtons = mapOf(
             PieceType.PAWN   to barView.findViewById<Button>(R.id.btnPawn),
             PieceType.KNIGHT to barView.findViewById<Button>(R.id.btnKnight),
@@ -306,12 +308,15 @@ class ChessOverlayService : Service() {
             PieceType.KING   to barView.findViewById<Button>(R.id.btnKing)
         )
 
-        fun selectPiece(type: PieceType) {
+        fun selectPiece(type: PieceType?) {
             selectedType = type
             pieceButtons.forEach { (t, btn) ->
                 val c = if (t == type) "#2E7D32" else "#3A3A48"
                 btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(c))
             }
+            btnAll.backgroundTintList = ColorStateList.valueOf(
+                Color.parseColor(if (type == null) "#2E7D32" else "#3A3A48")
+            )
             refreshArrows()
             boardTracker.triggerRebaseline()
         }
@@ -319,10 +324,18 @@ class ChessOverlayService : Service() {
         pieceButtons.forEach { (type, btn) ->
             btn.setOnClickListener { selectPiece(type) }
         }
+        btnAll.setOnClickListener { selectPiece(null) }
     }
 
     private fun refreshArrows() {
-        arrowView.arrows = ChessMoveCalculator.getMovesForSelection(board, selectedColor, selectedType)
+        val type = selectedType
+        arrowView.arrows = if (type == null) {
+            PieceType.values().flatMap { t ->
+                ChessMoveCalculator.getMovesForSelection(board, selectedColor, t)
+            }
+        } else {
+            ChessMoveCalculator.getMovesForSelection(board, selectedColor, type)
+        }
     }
 
     private fun createStartingBoard(): Array<Array<Piece?>> {
