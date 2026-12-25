@@ -5,13 +5,18 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.os.Build
-import android.os.IBinder
+import android.graphics.*
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.*
+import android.util.DisplayMetrics
 import android.view.*
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 
 class ChessOverlayService : Service() {
@@ -26,17 +31,25 @@ class ChessOverlayService : Service() {
     private var selectedType = PieceType.KNIGHT
     private var isAdjusting = false
 
-    // Initial board state (next step: auto-update via MediaProjection screen capture)
     private var board = createStartingBoard()
+    private val boardTracker = BoardTracker()
+
+    // MediaProjection screen capture
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var isCapturing = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate() {
         super.onCreate()
-        startForegroundNotification()
-
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -55,8 +68,7 @@ class ChessOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 20
-            y = 400
+            x = 20; y = 400
         }
         windowManager.addView(arrowView, boardParams)
 
@@ -103,12 +115,122 @@ class ChessOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40; y = 140
+            x = 20; y = 120
         }
         windowManager.addView(barView, barParams)
 
         setupBarButtons()
         refreshArrows()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundNotification()
+
+        if (mediaProjection == null && intent != null) {
+            val resultCode = intent.getIntExtra("mp_result_code", Activity.RESULT_CANCELED)
+            @Suppress("DEPRECATION")
+            val data: Intent? = intent.getParcelableExtra("mp_data")
+
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                startScreenCapture(resultCode, data)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startScreenCapture(resultCode: Int, data: Intent) {
+        val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = mpManager.getMediaProjection(resultCode, data)
+        mediaProjection = projection
+
+        captureThread = HandlerThread("ChessCaptureThread").apply { start() }
+        captureHandler = Handler(captureThread!!.looper)
+
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post { stopSelf() }
+            }
+        }, captureHandler)
+
+        val (realW, realH, density) = getRealScreenMetrics()
+        imageReader = ImageReader.newInstance(realW, realH, PixelFormat.RGBA_8888, 2)
+        virtualDisplay = projection.createVirtualDisplay(
+            "ChessBoardWatcher",
+            realW, realH, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface,
+            null,
+            captureHandler
+        )
+
+        isCapturing = true
+        boardTracker.triggerRebaseline(600L)
+        scheduleNextTick()
+    }
+
+    private fun scheduleNextTick() {
+        if (!isCapturing) return
+        captureHandler?.postDelayed({
+            if (!isCapturing) return@postDelayed
+            if (!isAdjusting) {
+                analyzeLatestScreenFrame()
+            }
+            scheduleNextTick()
+        }, 250L)
+    }
+
+    private fun analyzeLatestScreenFrame() {
+        val reader = imageReader ?: return
+        val image = reader.acquireLatestImage() ?: return
+        var fullBitmap: Bitmap? = null
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * image.width
+
+            val temp = Bitmap.createBitmap(
+                image.width + rowPadding / pixelStride,
+                image.height,
+                Bitmap.Config.ARGB_8888
+            )
+            temp.copyPixelsFromBuffer(buffer)
+            fullBitmap = Bitmap.createBitmap(temp, 0, 0, image.width, image.height)
+            temp.recycle()
+
+            val rect = Rect(
+                boardParams.x,
+                boardParams.y,
+                boardParams.x + boardParams.width,
+                boardParams.y + boardParams.height
+            )
+
+            val moveDetected = boardTracker.processFrame(
+                fullBitmap, rect, board, arrowView.isBoardFlipped
+            )
+            if (moveDetected) {
+                mainHandler.post { refreshArrows() }
+            }
+        } catch (_: Exception) {
+            // Skip bad frame safely
+        } finally {
+            fullBitmap?.recycle()
+            image.close()
+        }
+    }
+
+    private fun getRealScreenMetrics(): Triple<Int, Int, Int> {
+        val density = resources.displayMetrics.densityDpi
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            Triple(bounds.width(), bounds.height(), density)
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            Triple(dm.widthPixels, dm.heightPixels, density)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -143,6 +265,7 @@ class ChessOverlayService : Service() {
                 btnColor.setTextColor(Color.parseColor("#FFFFFF"))
             }
             refreshArrows()
+            boardTracker.triggerRebaseline()
         }
 
         val btnAdjust = barView.findViewById<Button>(R.id.btnAdjust)
@@ -154,12 +277,22 @@ class ChessOverlayService : Service() {
                 boardParams.flags = boardParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             } else {
                 boardParams.flags = boardParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                boardTracker.triggerRebaseline(400L)
+                Toast.makeText(this, "Box locked — tracking moves!", Toast.LENGTH_SHORT).show()
             }
             windowManager.updateViewLayout(arrowView, boardParams)
         }
 
         barView.findViewById<Button>(R.id.btnFlip).setOnClickListener {
             arrowView.isBoardFlipped = !arrowView.isBoardFlipped
+            boardTracker.triggerRebaseline()
+        }
+
+        barView.findViewById<Button>(R.id.btnReset).setOnClickListener {
+            board = createStartingBoard()
+            refreshArrows()
+            boardTracker.triggerRebaseline()
+            Toast.makeText(this, "Board reset to start", Toast.LENGTH_SHORT).show()
         }
 
         barView.findViewById<Button>(R.id.btnClose).setOnClickListener { stopSelf() }
@@ -176,10 +309,11 @@ class ChessOverlayService : Service() {
         fun selectPiece(type: PieceType) {
             selectedType = type
             pieceButtons.forEach { (t, btn) ->
-                val color = if (t == type) "#2E7D32" else "#3A3A48"
-                btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(color))
+                val c = if (t == type) "#2E7D32" else "#3A3A48"
+                btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor(c))
             }
             refreshArrows()
+            boardTracker.triggerRebaseline()
         }
 
         pieceButtons.forEach { (type, btn) ->
@@ -213,12 +347,12 @@ class ChessOverlayService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val notif = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Chess Overlay Running")
+            .setContentTitle("Chess Overlay Active")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(1, notif)
         }
@@ -226,6 +360,11 @@ class ChessOverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isCapturing = false
+        virtualDisplay?.release()
+        imageReader?.close()
+        mediaProjection?.stop()
+        captureThread?.quitSafely()
         windowManager.removeView(barView)
         windowManager.removeView(arrowView)
     }

@@ -6,7 +6,7 @@
     android:orientation="vertical"
     android:padding="6dp">
 
-    <!-- Top row: Drag handle, Color toggle, Board Adjust, Flip, Close -->
+    <!-- Top row: Drag handle, Color toggle, Move Box, Flip, Reset, Close -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -18,7 +18,7 @@
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="6dp"
             android:text="⠿"
             android:textColor="#BBBBBB"
             android:textSize="18sp" />
@@ -29,7 +29,7 @@
             android:layout_height="34dp"
             android:backgroundTint="#EEEEEE"
             android:minWidth="0dp"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="8dp"
             android:paddingVertical="0dp"
             android:text="WHITE"
             android:textColor="#111111"
@@ -42,7 +42,7 @@
             android:layout_marginStart="4dp"
             android:backgroundTint="#3A3A48"
             android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="7dp"
             android:paddingVertical="0dp"
             android:text="Move Box"
             android:textColor="#FFFFFF"
@@ -55,15 +55,28 @@
             android:layout_marginStart="4dp"
             android:backgroundTint="#3A3A48"
             android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="7dp"
             android:paddingVertical="0dp"
             android:text="Flip"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
 
         <Button
+            android:id="@+id/btnReset"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:backgroundTint="#3A3A48"
+            android:minWidth="0dp"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="0dp"
+            android:text="Reset"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp" />
+
+        <Button
             android:id="@+id/btnClose"
-            android:layout_width="34dp"
+            android:layout_width="32dp"
             android:layout_height="34dp"
             android:layout_marginStart="4dp"
             android:backgroundTint="#B71C1C"

@@ -1,6 +1,8 @@
 package com.example.chessoverlay
 
+import android.app.Activity
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,16 +11,36 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
+                putExtra("mp_result_code", result.resultCode)
+                putExtra("mp_data", result.data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            finish()
+        } else {
+            Toast.makeText(this, "Screen capture permission is needed to track pieces", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val btnStart = Button(this).apply {
-            text = "Start Chess Overlay"
-            setOnClickListener { checkPermissionAndStart() }
+            text = "Start Chess Overlay (Auto-Track)"
+            setOnClickListener { checkPermissionsAndStart() }
         }
 
         val layout = LinearLayout(this).apply {
@@ -28,23 +50,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(layout)
     }
 
-    private fun checkPermissionAndStart() {
+    private fun checkPermissionsAndStart() {
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Enable 'Display over other apps'", Toast.LENGTH_LONG).show()
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
-            startActivity(intent)
             return
         }
 
-        val serviceIntent = Intent(this, ChessOverlayService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent)
-        } else {
-            startService(serviceIntent)
-        }
-        finish()
+        val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mpManager.createScreenCaptureIntent())
     }
 }
