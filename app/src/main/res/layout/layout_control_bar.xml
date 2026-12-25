@@ -35,56 +35,20 @@
             android:textColor="#111111"
             android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnAdjust"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:backgroundTint="#3A3A48"
-            android:minWidth="0dp"
-            android:paddingHorizontal="7dp"
-            android:paddingVertical="0dp"
-            android:text="Move Box"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+        <Button android:id="@+id/btnAdjust" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="4dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="Move Box" android:textColor="#FFFFFF" android:textSize="11sp" />
+        <Button android:id="@+id/btnFlip" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="4dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="Flip" android:textColor="#FFFFFF" android:textSize="11sp" />
+        <Button android:id="@+id/btnClose" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="4dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="✕" android:textColor="#FFFFFF" android:textSize="11sp" />
+    </LinearLayout>
 
-        <Button
-            android:id="@+id/btnFlip"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:backgroundTint="#3A3A48"
-            android:minWidth="0dp"
-            android:paddingHorizontal="7dp"
-            android:paddingVertical="0dp"
-            android:text="Flip"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btnReset"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:backgroundTint="#3A3A48"
-            android:minWidth="0dp"
-            android:paddingHorizontal="7dp"
-            android:paddingVertical="0dp"
-            android:text="Reset"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/btnClose"
-            android:layout_width="32dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:backgroundTint="#B71C1C"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="✕"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
+        <Button android:id="@+id/btnStart" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="0dp" android:backgroundTint="#2E7D32" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="Start game" android:textColor="#FFFFFF" android:textSize="11sp" />
+        <Button android:id="@+id/btnMoves" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="4dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="Moves" android:textColor="#FFFFFF" android:textSize="11sp" />
+        <Button android:id="@+id/btnClear" android:layout_width="wrap_content" android:layout_height="34dp" android:layout_marginStart="4dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:paddingHorizontal="7dp" android:paddingVertical="0dp" android:text="Clear" android:textColor="#FFFFFF" android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Bottom row: Pawn, Knight, Bishop, Rook, Queen, King, ALL -->
@@ -102,4 +66,29 @@
         <Button android:id="@+id/btnKing"   android:layout_width="38dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:padding="0dp" android:text="♔" android:textColor="#FFFFFF" android:textSize="16sp" />
         <Button android:id="@+id/btnAll"    android:layout_width="42dp" android:layout_height="36dp" android:layout_marginStart="3dp" android:backgroundTint="#3A3A48" android:minWidth="0dp" android:padding="0dp" android:text="ALL" android:textColor="#FFFFFF" android:textSize="10sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:maxWidth="290dp"
+        android:text="Tap Move Box, fit the grid, Lock, then Start game"
+        android:textColor="#DDDDDD"
+        android:textSize="11sp" />
+
+    <ScrollView
+        android:id="@+id/scrollMoves"
+        android:layout_width="wrap_content"
+        android:layout_height="120dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/txtMoves"
+            android:layout_width="200dp"
+            android:layout_height="wrap_content"
+            android:textColor="#FFFFFF"
+            android:textIsSelectable="false"
+            android:textSize="12sp" />
+    </ScrollView>
 </LinearLayout>

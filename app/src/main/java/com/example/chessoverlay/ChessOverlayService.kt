@@ -13,11 +13,15 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.*
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.*
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
 
 class ChessOverlayService : Service() {
 
@@ -28,11 +32,23 @@ class ChessOverlayService : Service() {
     private lateinit var boardParams: WindowManager.LayoutParams
 
     private var selectedColor = PieceColor.WHITE
-    private var selectedType: PieceType? = PieceType.KNIGHT
+    private var selectedType: PieceType? = null
     private var isAdjusting = false
 
-    private var board = createStartingBoard()
     private val boardTracker = BoardTracker()
+
+    // Game state: only touched on the capture thread.
+    private var follower: Follower? = null
+    private var recording = false
+    private var templates: List<Template> = emptyList()
+    private val notes = mutableListOf<String>()
+    private var unmatchedSince = 0L
+
+    // What the screen shows: only touched on the main thread.
+    private var shownPosition: Position? = null
+    private lateinit var statusView: TextView
+    private lateinit var movesView: TextView
+    private lateinit var startButton: Button
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -121,6 +137,11 @@ class ChessOverlayService : Service() {
         }
         windowManager.addView(barView, barParams)
 
+        statusView = barView.findViewById(R.id.txtStatus)
+        movesView = barView.findViewById(R.id.txtMoves)
+        startButton = barView.findViewById(R.id.btnStart)
+        loadSaved()
+        arrowView.onMaskChanged = { captureHandler?.post { boardTracker.pause(300L) } }
         setupBarButtons()
         refreshArrows()
     }
@@ -166,7 +187,6 @@ class ChessOverlayService : Service() {
         )
 
         isCapturing = true
-        boardTracker.triggerRebaseline(600L)
         scheduleNextTick()
     }
 
@@ -178,47 +198,139 @@ class ChessOverlayService : Service() {
                 analyzeLatestScreenFrame()
             }
             scheduleNextTick()
-        }, 250L)
+        }, 100L)
+    }
+
+    private fun resetTracker() {
+        captureHandler?.post { boardTracker.reset() }
     }
 
     private fun analyzeLatestScreenFrame() {
-        val reader = imageReader ?: return
-        val image = reader.acquireLatestImage() ?: return
-        var fullBitmap: Bitmap? = null
         try {
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * image.width
-
-            val temp = Bitmap.createBitmap(
-                image.width + rowPadding / pixelStride,
-                image.height,
-                Bitmap.Config.ARGB_8888
-            )
-            temp.copyPixelsFromBuffer(buffer)
-            fullBitmap = Bitmap.createBitmap(temp, 0, 0, image.width, image.height)
-            temp.recycle()
-
-            val rect = Rect(
-                boardParams.x,
-                boardParams.y,
-                boardParams.x + boardParams.width,
-                boardParams.y + boardParams.height
-            )
-
-            val moveDetected = boardTracker.processFrame(
-                fullBitmap, rect, board, arrowView.isBoardFlipped
-            )
-            if (moveDetected) {
-                mainHandler.post { refreshArrows() }
+            readNewFrame()
+            if (!recording) return
+            val screen = boardTracker.settled() ?: return
+            val flipped = arrowView.isBoardFlipped
+            val game = follower
+            if (game == null) {
+                beginGame(screen)
+                return
             }
-        } catch (_: Exception) {
-        } finally {
-            fullBitmap?.recycle()
-            image.close()
+            val seen = Recognizer.read(screen, templates, flipped)
+            val steps = game.follow(seen)
+            if (steps.isNotEmpty()) {
+                unmatchedSince = 0L
+                steps.forEach { note(it.before, it.move) }
+                saveNotes()
+                publish(game.position, statusFor(game.position))
+                return
+            }
+            // Lost track (several moves missed): take the board as it is now and carry on.
+            if (game.differences(seen) < 4 || !Position.plausible(seen)) {
+                unmatchedSince = 0L
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            if (unmatchedSince == 0L) unmatchedSince = now
+            if (now - unmatchedSince > 3000L) {
+                unmatchedSince = 0L
+                follower = Follower(Position.fromScan(seen, game.position.turn), turnKnown = false)
+                notes.add("(moves missed)")
+                saveNotes()
+                publish(follower!!.position, "Re-read the board after missed moves")
+            }
+        } catch (e: Exception) {
+            Log.e("ChessOverlay", "Frame analysis failed", e)
+            showStatus("Error: ${e.javaClass.simpleName}")
         }
+    }
+
+    /** First settled picture after Start: a new game, or one already in progress. */
+    private fun beginGame(screen: List<Square>) {
+        val startFlipped = Recognizer.startingSide(screen)
+        if (startFlipped != null) {
+            templates = Recognizer.learn(screen, startFlipped)
+            DataOutputStream(openFileOutput("pieces.bin", MODE_PRIVATE).buffered()).use {
+                Recognizer.save(templates, it)
+            }
+            mainHandler.post { arrowView.isBoardFlipped = startFlipped }
+            follower = Follower(Position.start(), turnKnown = true)
+            publish(follower!!.position, "New game. White to move")
+            return
+        }
+        if (templates.isEmpty()) {
+            showStatus("I must see one starting position first to learn these pieces. Check the box fits")
+            return
+        }
+        val seen = Recognizer.read(screen, templates, arrowView.isBoardFlipped)
+        if (!Position.plausible(seen)) {
+            showStatus("Can't read the board. Check the box and Flip")
+            return
+        }
+        follower = Follower(Position.fromScan(seen, PieceColor.WHITE), turnKnown = false)
+        notes.add("(joined mid-game)")
+        saveNotes()
+        publish(follower!!.position, "Joined the game. Tracking from here")
+    }
+
+    private fun note(before: Position, move: Move) {
+        val number = notes.count { !it.startsWith("(") } / 2 + 1
+        val side = if (before.turn == PieceColor.WHITE) "" else "..."
+        notes.add("$number.$side ${before.notation(move)}")
+    }
+
+    private fun saveNotes() {
+        val text = notes.joinToString("\n")
+        getSharedPreferences("game", MODE_PRIVATE).edit().putString("notes", text).apply()
+        mainHandler.post { movesView.text = text }
+    }
+
+    private fun loadSaved() {
+        val saved = getSharedPreferences("game", MODE_PRIVATE).getString("notes", "") ?: ""
+        if (saved.isNotEmpty()) notes.addAll(saved.split("\n"))
+        movesView.text = saved
+        templates = try {
+            DataInputStream(openFileInput("pieces.bin").buffered()).use { Recognizer.load(it) }
+        } catch (_: IOException) {
+            emptyList()
+        }
+    }
+
+    private fun readNewFrame() {
+        val image = imageReader?.acquireLatestImage() ?: return
+        image.use {
+            val plane = it.planes[0]
+            val padded = Bitmap.createBitmap(
+                plane.rowStride / plane.pixelStride, it.height, Bitmap.Config.ARGB_8888
+            )
+            padded.copyPixelsFromBuffer(plane.buffer)
+            val origin = IntArray(2)
+            arrowView.getLocationOnScreen(origin)
+            val rect = Rect(origin[0], origin[1], origin[0] + arrowView.width, origin[1] + arrowView.height)
+            boardTracker.onFrame(padded, rect, arrowView.mask)
+            padded.recycle()
+        }
+    }
+
+    private fun statusFor(position: Position): String {
+        val side = if (position.turn == PieceColor.WHITE) "White" else "Black"
+        return when {
+            position.legalMoves().isEmpty() -> if (position.inCheck(position.turn)) "Checkmate" else "Stalemate"
+            position.inCheck(position.turn) -> "$side is in check"
+            else -> "$side to move"
+        }
+    }
+
+    private fun publish(position: Position?, status: String) {
+        mainHandler.post {
+            shownPosition = position
+            statusView.text = status
+            refreshArrows()
+        }
+    }
+
+    private fun showStatus(text: String) {
+        mainHandler.post { statusView.text = text }
     }
 
     private fun getRealScreenMetrics(): Triple<Int, Int, Int> {
@@ -266,7 +378,6 @@ class ChessOverlayService : Service() {
                 btnColor.setTextColor(Color.parseColor("#FFFFFF"))
             }
             refreshArrows()
-            boardTracker.triggerRebaseline()
         }
 
         val btnAdjust = barView.findViewById<Button>(R.id.btnAdjust)
@@ -278,22 +389,50 @@ class ChessOverlayService : Service() {
                 boardParams.flags = boardParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             } else {
                 boardParams.flags = boardParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                boardTracker.triggerRebaseline(400L)
-                Toast.makeText(this, "Box locked — tracking moves!", Toast.LENGTH_SHORT).show()
+                resetTracker()
+                showStatus("Box locked")
             }
             windowManager.updateViewLayout(arrowView, boardParams)
         }
 
         barView.findViewById<Button>(R.id.btnFlip).setOnClickListener {
             arrowView.isBoardFlipped = !arrowView.isBoardFlipped
-            boardTracker.triggerRebaseline()
+            // Re-read the board the other way round if a game is running
+            captureHandler?.post {
+                follower = null
+                boardTracker.reset()
+            }
         }
 
-        barView.findViewById<Button>(R.id.btnReset).setOnClickListener {
-            board = createStartingBoard()
-            refreshArrows()
-            boardTracker.triggerRebaseline()
-            Toast.makeText(this, "Board reset to start", Toast.LENGTH_SHORT).show()
+        startButton.setOnClickListener {
+            val starting = startButton.text == "Start game"
+            startButton.text = if (starting) "End game" else "Start game"
+            publish(null, if (starting) "Reading the board..." else "Game ended")
+            captureHandler?.post {
+                if (starting) {
+                    notes.clear()
+                    saveNotes()
+                    boardTracker.reset()
+                }
+                follower = null
+                recording = starting
+            }
+        }
+
+        barView.findViewById<Button>(R.id.btnMoves).setOnClickListener {
+            val scroll = barView.findViewById<View>(R.id.scrollMoves)
+            scroll.visibility = if (scroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        barView.findViewById<Button>(R.id.btnClear).setOnClickListener {
+            startButton.text = "Start game"
+            publish(null, "Game cleared")
+            captureHandler?.post {
+                recording = false
+                follower = null
+                notes.clear()
+                saveNotes()
+            }
         }
 
         barView.findViewById<Button>(R.id.btnClose).setOnClickListener { stopSelf() }
@@ -318,7 +457,6 @@ class ChessOverlayService : Service() {
                 Color.parseColor(if (type == null) "#2E7D32" else "#3A3A48")
             )
             refreshArrows()
-            boardTracker.triggerRebaseline()
         }
 
         pieceButtons.forEach { (type, btn) ->
@@ -329,28 +467,17 @@ class ChessOverlayService : Service() {
 
     private fun refreshArrows() {
         val type = selectedType
-        arrowView.arrows = if (type == null) {
-            PieceType.values().flatMap { t ->
-                ChessMoveCalculator.getMovesForSelection(board, selectedColor, t)
+        val position = shownPosition
+        if (position == null) {
+            arrowView.arrows = emptyList()
+            return
+        }
+        arrowView.arrows = position.legalMoves(selectedColor)
+            .distinctBy { it.from to it.to }
+            .filter { type == null || position.board[it.from]?.type == type }
+            .map {
+                ArrowMove(it.from / 8, it.from % 8, it.to / 8, it.to % 8, it.capturedSquare != null)
             }
-        } else {
-            ChessMoveCalculator.getMovesForSelection(board, selectedColor, type)
-        }
-    }
-
-    private fun createStartingBoard(): Array<Array<Piece?>> {
-        val b = Array(8) { arrayOfNulls<Piece>(8) }
-        val backRank = listOf(
-            PieceType.ROOK, PieceType.KNIGHT, PieceType.BISHOP, PieceType.QUEEN,
-            PieceType.KING, PieceType.BISHOP, PieceType.KNIGHT, PieceType.ROOK
-        )
-        for (c in 0..7) {
-            b[0][c] = Piece(PieceColor.BLACK, backRank[c])
-            b[1][c] = Piece(PieceColor.BLACK, PieceType.PAWN)
-            b[6][c] = Piece(PieceColor.WHITE, PieceType.PAWN)
-            b[7][c] = Piece(PieceColor.WHITE, backRank[c])
-        }
-        return b
     }
 
     private fun startForegroundNotification() {

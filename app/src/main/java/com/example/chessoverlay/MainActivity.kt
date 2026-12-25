@@ -2,6 +2,7 @@ package com.example.chessoverlay
 
 import android.app.Activity
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -60,6 +61,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mpManager.createScreenCaptureIntent())
+        // Android 14+: force whole-screen capture, a single-app capture would shift the board coordinates
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mpManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpManager.createScreenCaptureIntent()
+        }
+        projectionLauncher.launch(intent)
     }
 }
